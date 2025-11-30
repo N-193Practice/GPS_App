@@ -1,66 +1,81 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+
+import { useState } from "react";
 
 export default function Home() {
+  const [status, setStatus] = useState("");
+
+  // 位置情報送信
+  const sendLocation = async (lat: number, lng: number) => {
+    try {
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/location`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            latitude: lat,
+            longitude: lng,
+            timestamp: new Date().toISOString(),
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        setStatus("送信に失敗しました");
+        return;
+      }
+
+      setStatus("位置情報を送信しました！");
+    } catch (e) {
+      console.error(e);
+      setStatus("エラーが発生しました");
+    }
+  };
+
+  // GPS取得
+  const getLocation = () => {
+    if (!navigator.geolocation) {
+      setStatus("ブラウザがGPSに対応していません");
+      return;
+    }
+
+    setStatus("位置情報を取得中...");
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+
+        console.log("Position:", lat, lng);
+
+        sendLocation(lat, lng);
+      },
+      (err) => {
+        console.error(err);
+        setStatus("位置情報を取得できませんでした");
+      }
+    );
+  };
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.tsx file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <main style={{ padding: 24 }}>
+      <h1>GPS送信テスト</h1>
+
+      <button
+        onClick={getLocation}
+        style={{
+          padding: "10px 20px",
+          marginTop: "20px",
+          fontSize: "16px",
+        }}
+      >
+        現在位置を送信
+      </button>
+
+      <p style={{ marginTop: "20px", color: "#333" }}>{status}</p>
+    </main>
   );
 }

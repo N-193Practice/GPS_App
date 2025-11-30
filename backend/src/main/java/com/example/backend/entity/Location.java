@@ -2,17 +2,20 @@ package com.example.backend.entity;
 
 import jakarta.persistence.*;
 import lombok.Data;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 @Data
 @Entity
 @Table(name = "locations")
 public class Location {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     private double latitude;
 
     private double longitude;
 
-    private LocalDateTime timestamp;
+    private OffsetDateTime timestamp;
 }
