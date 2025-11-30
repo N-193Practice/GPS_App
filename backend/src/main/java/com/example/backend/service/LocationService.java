@@ -3,6 +3,7 @@ package com.example.backend.service;
 import com.example.backend.entity.Location;
 import com.example.backend.repository.LocationRepository;
 import org.springframework.stereotype.Service;
+import java.util.List;
 
 import java.time.OffsetDateTime;
 
@@ -25,5 +26,12 @@ public class LocationService {
 
         return locationRepository.save(location);
     
+    }
+
+    /**
+     * 位置情報を取得
+     */
+    public List<Location> findAll() {
+        return locationRepository.findAll();
     }
 }

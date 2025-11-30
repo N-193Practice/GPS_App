@@ -4,6 +4,8 @@ import com.example.backend.service.LocationService;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.OffsetDateTime;
+import java.util.List;
+import com.example.backend.entity.Location;
 
 @RestController
 @RequestMapping("/api/location")
@@ -35,5 +37,13 @@ public class LocationController {
         );
 
         return "Location saved";
+    }
+
+    /**
+     * 位置情報を取得するエンドポイント
+     */
+    @GetMapping
+    public List<Location> getAllLocations() {
+        return locationService.findAll();
     }
 }
