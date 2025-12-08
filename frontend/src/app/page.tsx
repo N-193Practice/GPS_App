@@ -20,6 +20,11 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
+import { DatePicker } from "@mui/x-date-pickers/DatePicker";
+import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
+import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
+import dayjs, { Dayjs } from "dayjs";
+import "dayjs/locale/ja";
 import Grid from '@mui/material/Grid';
 import {
   LocationOn as LocationOnIcon,
@@ -58,6 +63,20 @@ type WeeklyActivity = {
   count: number;
 };
 
+type DailyActivity = {
+  day: number; // 0=月曜日, 6=日曜日
+  date: string; // YYYY-MM-DD形式
+  label: string; // 表示用ラベル（例: "12/1(月)"）
+  count: number;
+};
+
+type SpotActivity = {
+  spotName: string; // 場所名（例: "映画館", "ラーメン屋"）
+  count: number; // 訪問回数
+  lat: number; // 代表座標
+  lng: number;
+};
+
 type LocationByHour = {
   hour: number;
   areas: Array<{
@@ -71,7 +90,10 @@ export default function Home() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const { selectedView } = useDashboard();
+  const [selectedDate, setSelectedDate] = useState<Dayjs>(dayjs());
   const [weeklyData, setWeeklyData] = useState<WeeklyActivity[]>([]);
+  const [dailyData, setDailyData] = useState<DailyActivity[]>([]);
+  const [spotData, setSpotData] = useState<SpotActivity[]>([]);
   const [recentLocations, setRecentLocations] = useState<Location[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [weeklyTotal, setWeeklyTotal] = useState(0);
@@ -82,6 +104,8 @@ export default function Home() {
   const [prevWeekTotal, setPrevWeekTotal] = useState(0);
   const [locationByHour, setLocationByHour] = useState<LocationByHour[]>([]);
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
+  const [todayLocations, setTodayLocations] = useState<Location[]>([]);
+  const [placeNames, setPlaceNames] = useState<Record<string, string>>({});
 
   // 2点間の距離を計算（ハーバーサイン公式）
   const calculateDistance = useCallback((lat1: number, lon1: number, lat2: number, lon2: number): number => {
@@ -117,132 +141,268 @@ export default function Home() {
   const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const today = new Date().toISOString().split("T")[0];
+      // 選択した日付を使用（今日のデータの場合）
+      const selectedDateStr = selectedDate.format("YYYY-MM-DD");
 
-      // 今日の位置情報を取得
-      const todayRes = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/location/daily?date=${today}`
-      );
-      if (todayRes.ok) {
-        const todayData = await todayRes.json();
-        setTotalCount(todayData.length);
-        setTodayDistance(calculateTotalDistance(todayData));
+      // 選択した日付の位置情報を取得（今日のデータの場合）
+      if (selectedView === "today") {
+        const todayRes = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/location/daily?date=${selectedDateStr}`
+        );
+        if (todayRes.ok) {
+          const todayData: Location[] = await todayRes.json();
+          // タイムスタンプでソート
+          const sortedData = todayData.sort((a, b) => 
+            new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          );
+          console.log(`[Dashboard] 取得した位置情報数: ${sortedData.length}件 (日付: ${selectedDateStr})`);
+          if (sortedData.length > 0) {
+            console.log(`[Dashboard] 最初の記録: ${new Date(sortedData[0].timestamp).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}`);
+            console.log(`[Dashboard] 最後の記録: ${new Date(sortedData[sortedData.length - 1].timestamp).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}`);
+          }
+          setTodayLocations(sortedData);
+          setTotalCount(sortedData.length);
+          setTodayDistance(calculateTotalDistance(sortedData));
+        }
+      } else {
+        setTodayLocations([]);
       }
 
-      // 今週の行動データを取得
-      const todayDate = new Date();
-      const day = todayDate.getDay();
-      const diff = todayDate.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(todayDate.setDate(diff));
+      // 選択した日付が含まれる週の月曜日を計算（週のデータの場合）
+      const selectedDateObj = selectedDate.toDate();
+      const day = selectedDateObj.getDay();
+      const diff = selectedDateObj.getDate() - day + (day === 0 ? -6 : 1);
+      const monday = new Date(selectedDateObj);
+      monday.setDate(diff);
       const weekStart = monday.toISOString().split("T")[0];
 
-      const weeklyRes = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/location/weekly-activity?weekStart=${weekStart}`
-      );
-      if (weeklyRes.ok) {
-        const activityMap = await weeklyRes.json();
-        const chartData: WeeklyActivity[] = [];
+      // 週の行動データを取得（週のデータの場合のみ）
+      if (selectedView === "week") {
+        // 週の各日のデータを取得（各日についてAPIを呼び出す）
+        const chartData: DailyActivity[] = [];
         let total = 0;
-        for (let hour = 0; hour < 24; hour++) {
-          const count = activityMap[hour] || 0;
-          chartData.push({
-            hour,
-            count,
-          });
-          total += count;
+        const dayLabels = ["月", "火", "水", "木", "金", "土", "日"];
+        
+        // 各日について並列でデータを取得
+        const dailyPromises = [];
+        for (let i = 0; i < 7; i++) {
+          const currentDate = new Date(monday);
+          currentDate.setDate(currentDate.getDate() + i);
+          const dateStr = currentDate.toISOString().split("T")[0];
+          
+          dailyPromises.push(
+            fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/location/daily?date=${dateStr}`)
+              .then((res) => res.ok ? res.json() : [])
+              .then((data: Location[]) => ({
+                day: i,
+                date: dateStr,
+                label: `${currentDate.getMonth() + 1}/${currentDate.getDate()}(${dayLabels[i]})`,
+                count: data.length,
+              }))
+          );
         }
-        setWeeklyData(chartData);
+        
+        const dailyResults = await Promise.all(dailyPromises);
+        dailyResults.forEach((result) => {
+          chartData.push(result);
+          total += result.count;
+        });
+        
+        setDailyData(chartData);
         setWeeklyTotal(total);
+
+        // 週のスポット別データを取得
+        const spotRes = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/location/weekly-spot-activity?weekStart=${weekStart}`
+        );
+        if (spotRes.ok) {
+          const spotDataMap: Record<string, number> = await spotRes.json();
+          const spotChartData: SpotActivity[] = Object.entries(spotDataMap)
+            .map(([spotName, count]) => {
+              // 座標から緯度・経度を抽出（フォールバック用）
+              const coordMatch = spotName.match(/(\d+\.\d+),\s*(\d+\.\d+)/);
+              const lat = coordMatch ? parseFloat(coordMatch[1]) : 0;
+              const lng = coordMatch ? parseFloat(coordMatch[2]) : 0;
+              
+              return {
+                spotName,
+                count,
+                lat,
+                lng,
+              };
+            })
+            .sort((a, b) => b.count - a.count);
+          
+          setSpotData(spotChartData);
+        } else {
+          setSpotData([]);
+        }
+      } else {
+        // 今日のデータの場合、選択した日付の時間帯別データを取得
+        const todayRes = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/location/daily?date=${selectedDateStr}`
+        );
+        if (todayRes.ok) {
+          const todayData: Location[] = await todayRes.json();
+          // 時間帯別に集計
+          const activityMap: Record<number, number> = {};
+          todayData.forEach((loc) => {
+            const date = new Date(loc.timestamp);
+            const hour = date.getHours();
+            activityMap[hour] = (activityMap[hour] || 0) + 1;
+          });
+          const chartData: WeeklyActivity[] = [];
+          let total = 0;
+          for (let hour = 0; hour < 24; hour++) {
+            const count = activityMap[hour] || 0;
+            chartData.push({
+              hour,
+              count,
+            });
+            total += count;
+          }
+          setWeeklyData(chartData);
+          setWeeklyTotal(total);
+        }
       }
 
-      // 今週の全位置情報を取得して移動距離を計算
-      const weekEnd = new Date(monday);
-      weekEnd.setDate(weekEnd.getDate() + 6);
-      const weekEndStr = weekEnd.toISOString().split("T")[0];
-      
+      // 週の全位置情報を取得して移動距離を計算（週のデータの場合）
+      if (selectedView === "week") {
+        const weekEnd = new Date(monday);
+        weekEnd.setDate(weekEnd.getDate() + 6);
+        const weekEndStr = weekEnd.toISOString().split("T")[0];
+        
+        const allRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/location`);
+        if (allRes.ok) {
+          const allData: Location[] = await allRes.json();
+          const weekLocations = allData.filter((loc) => {
+            const locDate = new Date(loc.timestamp).toISOString().split("T")[0];
+            return locDate >= weekStart && locDate <= weekEndStr;
+          });
+          setWeeklyDistance(calculateTotalDistance(weekLocations.sort((a, b) => 
+            new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          )));
+
+          // 前週のデータを取得
+          const prevMonday = new Date(monday);
+          prevMonday.setDate(prevMonday.getDate() - 7);
+          const prevWeekStart = prevMonday.toISOString().split("T")[0];
+          const prevWeekEnd = new Date(prevMonday);
+          prevWeekEnd.setDate(prevWeekEnd.getDate() + 6);
+          const prevWeekEndStr = prevWeekEnd.toISOString().split("T")[0];
+          
+          const prevWeekLocations = allData.filter((loc) => {
+            const locDate = new Date(loc.timestamp).toISOString().split("T")[0];
+            return locDate >= prevWeekStart && locDate <= prevWeekEndStr;
+          });
+          setPrevWeekTotal(prevWeekLocations.length);
+        }
+      }
+
+      // 最近の位置情報を取得（最新10件）
       const allRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/location`);
       if (allRes.ok) {
         const allData: Location[] = await allRes.json();
-        const weekLocations = allData.filter((loc) => {
-          const locDate = new Date(loc.timestamp).toISOString().split("T")[0];
-          return locDate >= weekStart && locDate <= weekEndStr;
-        });
-        setWeeklyDistance(calculateTotalDistance(weekLocations.sort((a, b) => 
-          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-        )));
-
-        // 前週のデータを取得
-        const prevMonday = new Date(monday);
-        prevMonday.setDate(prevMonday.getDate() - 7);
-        const prevWeekStart = prevMonday.toISOString().split("T")[0];
-        const prevWeekEnd = new Date(prevMonday);
-        prevWeekEnd.setDate(prevWeekEnd.getDate() + 6);
-        const prevWeekEndStr = prevWeekEnd.toISOString().split("T")[0];
+        const recent = allData.slice(0, 10).reverse();
+        setRecentLocations(recent);
         
-        const prevWeekLocations = allData.filter((loc) => {
-          const locDate = new Date(loc.timestamp).toISOString().split("T")[0];
-          return locDate >= prevWeekStart && locDate <= prevWeekEndStr;
-        });
-        setPrevWeekTotal(prevWeekLocations.length);
-        
-        // 最近の位置情報を取得（最新10件）
-        setRecentLocations(allData.slice(0, 10).reverse());
-      }
-
-      // 時間帯別の位置情報集計を取得
-      const locationByHourRes = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/location/location-by-hour?weekStart=${weekStart}`
-      );
-      if (locationByHourRes.ok) {
-        const locationByHourData: Record<string, Record<string, number>> = await locationByHourRes.json();
-        const formattedData: LocationByHour[] = [];
-        
-        for (let hour = 0; hour < 24; hour++) {
-          const hourStr = hour.toString();
-          const areas = locationByHourData[hourStr] || {};
-          const areaArray = Object.entries(areas)
-            .map(([key, count]) => {
-              const [latStr, lngStr] = key.split(",");
-              const lat = parseFloat(latStr);
-              const lng = parseFloat(lngStr);
-              // 有効な数値であることを確認
-              if (isNaN(lat) || isNaN(lng)) {
-                return null;
-              }
-              return { lat, lng, count };
-            })
-            .filter((area): area is { lat: number; lng: number; count: number } => area !== null);
+        // 最近の位置情報のスポット名を一括取得
+        if (recent.length > 0) {
+          const coordinates = recent
+            .map((loc) => `${loc.latitude.toFixed(6)},${loc.longitude.toFixed(6)}`)
+            .join(";");
           
-          if (areaArray.length > 0) {
-            formattedData.push({
-              hour,
-              areas: areaArray,
-            });
+          try {
+            const placeNamesRes = await fetch(
+              `${process.env.NEXT_PUBLIC_API_URL}/api/location/place-names?coordinates=${encodeURIComponent(coordinates)}`
+            );
+            if (placeNamesRes.ok) {
+              const placeNamesMap: Record<string, string> = await placeNamesRes.json();
+              setPlaceNames(placeNamesMap);
+            }
+          } catch (err) {
+            console.error("Failed to fetch place names:", err);
           }
         }
-        
-        setLocationByHour(formattedData);
-        // 最も活動的な時間帯を初期選択
-        if (formattedData.length > 0) {
-          const mostActiveHour = formattedData.reduce((max, item) => {
-            const totalCount = item.areas.reduce((sum, area) => sum + area.count, 0);
-            const maxTotalCount = max.areas.reduce((sum, area) => sum + area.count, 0);
-            return totalCount > maxTotalCount ? item : max;
-          });
-          setSelectedHour(mostActiveHour.hour);
+      }
+
+      // 時間帯別の位置情報集計を取得（今日のデータの場合のみ）
+      if (selectedView === "today") {
+        const locationByHourRes = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/location/location-by-hour-daily?date=${selectedDateStr}`
+        );
+        if (locationByHourRes.ok) {
+          const locationByHourData: Record<string, Record<string, number>> = await locationByHourRes.json();
+          console.log(`[Dashboard] 今日のデータ - 時間帯別位置統計取得:`, locationByHourData);
+
+          // データをフォーマット
+          const formattedData: LocationByHour[] = [];
+          for (let hour = 0; hour < 24; hour++) {
+            const hourStr = hour.toString();
+            const areas = locationByHourData[hourStr] || {};
+            const areaArray = Object.entries(areas)
+              .map(([key, count]) => {
+                const [latStr, lngStr] = key.split(",");
+                const lat = parseFloat(latStr);
+                const lng = parseFloat(lngStr);
+                // 有効な数値であることを確認
+                if (isNaN(lat) || isNaN(lng)) {
+                  return null;
+                }
+                return { lat, lng, count };
+              })
+              .filter((area): area is { lat: number; lng: number; count: number } => area !== null);
+            
+            if (areaArray.length > 0) {
+              formattedData.push({
+                hour,
+                areas: areaArray,
+              });
+            }
+          }
+          
+          setLocationByHour(formattedData);
+          console.log(`[Dashboard] フォーマット後の時間帯別位置統計:`, formattedData);
+          // 最も活動的な時間帯を初期選択
+          if (formattedData.length > 0) {
+            const mostActiveHour = formattedData.reduce((max, item) => {
+              const totalCount = item.areas.reduce((sum, area) => sum + area.count, 0);
+              const maxTotalCount = max.areas.reduce((sum, area) => sum + area.count, 0);
+              return totalCount > maxTotalCount ? item : max;
+            });
+            setSelectedHour(mostActiveHour.hour);
+            console.log(`[Dashboard] 初期選択時間帯: ${mostActiveHour.hour}時`);
+          } else {
+            setSelectedHour(null);
+            console.log(`[Dashboard] 時間帯別位置統計のデータがありません`);
+          }
+        } else {
+          console.error(`[Dashboard] 時間帯別位置統計の取得に失敗:`, locationByHourRes.status);
+          setLocationByHour([]);
+          setSelectedHour(null);
         }
+      } else {
+        // 週のデータの場合、時間帯別位置統計は表示しない
+        setLocationByHour([]);
+        setSelectedHour(null);
       }
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  }, [calculateTotalDistance]);
+  }, [calculateTotalDistance, selectedDate, selectedView]);
 
   useEffect(() => {
     setMounted(true);
-    fetchDashboardData();
-  }, [fetchDashboardData]);
+  }, []);
+
+  // 日付やビューが変更されたときにデータを再取得
+  useEffect(() => {
+    if (mounted) {
+      fetchDashboardData();
+    }
+  }, [selectedDate, selectedView, mounted, fetchDashboardData]);
 
   // 最も活動的な時間帯を計算
   const getMostActiveHour = () => {
@@ -270,7 +430,7 @@ export default function Home() {
   }
 
   return (
-    <Box>
+    <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="ja">
       {/* メインコンテンツ */}
       <Box
         component="main"
@@ -284,9 +444,27 @@ export default function Home() {
           ml: { xs: 0, md: "280px" },
         }}
       >
-        <Typography variant="h4" fontWeight={600} mb={3} sx={{ mt: { xs: 5, md: 0 }, fontSize: { xs: "1.5rem", sm: "2rem" } }}>
-          {selectedView === "today" ? "今日のダッシュボード" : "週のダッシュボード"}
-        </Typography>
+          <Box display="flex" alignItems="center" justifyContent="space-between" mb={3} flexWrap="wrap" gap={2}>
+            <Typography variant="h4" fontWeight={600} sx={{ mt: { xs: 5, md: 0 }, fontSize: { xs: "1.5rem", sm: "2rem" } }}>
+              {selectedView === "today" ? "今日のダッシュボード" : "週のダッシュボード"}
+            </Typography>
+            <DatePicker
+              label={selectedView === "today" ? "日付を選択" : "週の開始日を選択"}
+              value={selectedDate}
+              onChange={(newValue) => {
+                if (newValue) {
+                  setSelectedDate(newValue);
+                }
+              }}
+              format="YYYY年MM月DD日"
+              sx={{ minWidth: { xs: 200, sm: 250 } }}
+              slotProps={{
+                textField: {
+                  size: "medium",
+                },
+              }}
+            />
+          </Box>
 
         {/* 統計カード */}
         <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -389,8 +567,27 @@ export default function Home() {
           </Grid>
         </Grid>
 
-        {/* 時間帯別位置統計 */}
-        {locationByHour.length > 0 && (
+        {/* データがない場合の警告メッセージ */}
+        {(selectedView === "today" && totalCount === 0) || 
+         (selectedView === "week" && weeklyTotal === 0) ? (
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 2,
+              mb: 3,
+              bgcolor: "grey.50",
+            }}
+          >
+            <Typography variant="body1" color="text.secondary">
+              {selectedView === "today"
+                ? "⚠️ この日付には位置情報がありません"
+                : "⚠️ この週には位置情報がありません"}
+            </Typography>
+          </Paper>
+        ) : null}
+
+        {/* 時間帯別位置統計（今日のデータのみ表示） */}
+        {selectedView === "today" && locationByHour.length > 0 && (
           <Card elevation={2} sx={{ mb: 3 }}>
             <CardContent>
               <Box mb={2}>
@@ -422,7 +619,7 @@ export default function Home() {
               </Box>
               {selectedHour !== null && (
                 <Grid container spacing={2}>
-                  <Grid size={{ xs: 12, md: 6 }}>
+                  <Grid size={{ xs: 12, md: selectedView === "today" ? 6 : 12 }}>
                     <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, mb: { xs: 2, md: 2 } }}>
                       <Typography variant="subtitle2" color="text.secondary" mb={1.5} sx={{ fontSize: { xs: "0.85rem", sm: "0.875rem" } }}>
                         {selectedHour}時の位置分布
@@ -470,101 +667,110 @@ export default function Home() {
                       </Box>
                     </Paper>
                   </Grid>
-                  <Grid size={{ xs: 12, md: 6 }}>
-                    <Paper
-                      variant="outlined"
-                      sx={{
-                        width: "100%",
-                        height: isMobile ? 250 : 400,
-                        overflow: "hidden",
-                        borderRadius: 1,
-                      }}
-                    >
-                      {(() => {
-                        const selectedData = locationByHour.find(
-                          (item) => item.hour === selectedHour
-                        );
-                        if (selectedData) {
-                          // エリアデータをLocation形式に変換
-                          const locationsForMap: Location[] = selectedData.areas.flatMap(
-                            (area) =>
-                              Array(area.count)
-                                .fill(null)
-                                .map((_, i) => ({
-                                  id: i,
-                                  latitude: area.lat,
-                                  longitude: area.lng,
-                                  timestamp: new Date().toISOString(),
-                                }))
+                  {/* 今日のデータの場合のみマップを表示 */}
+                  {selectedView === "today" && (
+                    <Grid size={{ xs: 12, md: 6 }}>
+                      <Paper
+                        variant="outlined"
+                        sx={{
+                          width: "100%",
+                          height: isMobile ? 250 : 400,
+                          overflow: "hidden",
+                          borderRadius: 1,
+                        }}
+                      >
+                        {(() => {
+                          const selectedData = locationByHour.find(
+                            (item) => item.hour === selectedHour
                           );
-                          return <MapComponent locations={locationsForMap} />;
-                        }
-                        return (
-                          <Box
-                            sx={{
-                              height: "100%",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <Typography color="text.secondary">
-                              データがありません
-                            </Typography>
-                          </Box>
-                        );
-                      })()}
-                    </Paper>
-                  </Grid>
+                          if (selectedData) {
+                            // エリアデータをLocation形式に変換
+                            const locationsForMap: Location[] = selectedData.areas.flatMap(
+                              (area) =>
+                                Array(area.count)
+                                  .fill(null)
+                                  .map((_, i) => ({
+                                    id: i,
+                                    latitude: area.lat,
+                                    longitude: area.lng,
+                                    timestamp: new Date().toISOString(),
+                                  }))
+                            );
+                            return <MapComponent locations={locationsForMap} />;
+                          }
+                          return (
+                            <Paper
+                              variant="outlined"
+                              sx={{
+                                width: "100%",
+                                height: "100%",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                bgcolor: "grey.50",
+                              }}
+                            >
+                              <Typography color="text.secondary">
+                                地図を表示するには位置情報が必要です
+                              </Typography>
+                            </Paper>
+                          );
+                        })()}
+                      </Paper>
+                    </Grid>
+                  )}
                 </Grid>
               )}
             </CardContent>
           </Card>
         )}
 
-        {/* 時間帯別活動グラフ */}
-        <Card elevation={2} sx={{ mb: 3 }}>
-          <CardContent sx={{ p: { xs: 1.5, sm: 2 }, pb: 1 }}>
-            <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
-              <Typography variant="h6" fontWeight={600} sx={{ fontSize: { xs: "1rem", sm: "1.25rem" } }}>
-                時間帯別活動グラフ
-              </Typography>
-              <Button
-                component={Link}
-                href="/history"
-                variant="outlined"
-                size="small"
-                sx={{ fontSize: { xs: "0.75rem", sm: "0.875rem" } }}
-              >
-                詳細
-              </Button>
-            </Box>
-            {loading ? (
-              <Box
-                sx={{ 
-                  width: "100%", 
-                  height: isMobile ? 300 : 400,
-                  minHeight: isMobile ? 300 : 400,
-                }}
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-              >
-                <CircularProgress />
+        {/* 活動グラフ */}
+        {((selectedView === "today" && weeklyData.length > 0) || 
+          (selectedView === "week" && (dailyData.length > 0 || spotData.length > 0))) && (
+          <Card elevation={2} sx={{ mb: 3 }}>
+            <CardContent sx={{ p: { xs: 1.5, sm: 2 }, pb: 1 }}>
+              <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+                <Typography variant="h6" fontWeight={600} sx={{ fontSize: { xs: "1rem", sm: "1.25rem" } }}>
+                  {selectedView === "today" ? "時間帯別活動グラフ" : "週の活動グラフ"}
+                </Typography>
+                <Button
+                  component={Link}
+                  href="/history"
+                  variant="outlined"
+                  size="small"
+                  sx={{ fontSize: { xs: "0.75rem", sm: "0.875rem" } }}
+                >
+                  詳細
+                </Button>
               </Box>
-            ) : (
-              <Box 
-                sx={{ 
-                  width: "100%", 
-                  height: isMobile ? 300 : 400,
-                  minHeight: isMobile ? 300 : 400,
-                }}
-              >
-                <ResponsiveContainer width="100%" height="100%">
-                    <BarChart 
-                      data={weeklyData} 
-                      margin={isMobile ? { top: 20, right: 10, left: 30, bottom: 60 } : { top: 20, right: 30, left: 50, bottom: 80 }}
-                    >
+              {loading ? (
+                <Box
+                  sx={{ 
+                    width: "100%", 
+                    height: isMobile ? 300 : 400,
+                    minHeight: isMobile ? 300 : 400,
+                  }}
+                  display="flex"
+                  alignItems="center"
+                  justifyContent="center"
+                >
+                  <CircularProgress />
+                </Box>
+              ) : (
+                <Box 
+                  sx={{ 
+                    width: "100%", 
+                    height: isMobile ? 300 : 400,
+                    minHeight: isMobile ? 300 : 400,
+                  }}
+                >
+                  <ResponsiveContainer width="100%" height="100%">
+                    {selectedView === "today" ? (
+                      <BarChart 
+                        data={weeklyData} 
+                        margin={isMobile ? { top: 20, right: 10, left: 30, bottom: 60 } : { top: 20, right: 30, left: 50, bottom: 80 }}
+                      >
                       <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
                       <XAxis
                         dataKey="hour"
@@ -596,11 +802,63 @@ export default function Home() {
                       />
                       <Bar dataKey="count" fill="#1976d2" radius={[4, 4, 0, 0]} name="" />
                     </BarChart>
-                </ResponsiveContainer>
-              </Box>
-            )}
+                  ) : spotData.length > 0 ? (
+                    <BarChart 
+                      data={spotData} 
+                      margin={isMobile ? { top: 20, right: 10, left: 30, bottom: 100 } : { top: 20, right: 30, left: 50, bottom: 120 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
+                      <XAxis
+                        dataKey="spotName"
+                        stroke="#666"
+                        fontSize={isMobile ? 8 : 10}
+                        angle={-45}
+                        textAnchor="end"
+                        height={isMobile ? 100 : 120}
+                        tick={{ fontSize: isMobile ? 8 : 10 }}
+                        dy={10}
+                      />
+                      <YAxis 
+                        stroke="#666" 
+                        fontSize={isMobile ? 10 : 14} 
+                        width={isMobile ? 40 : 60}
+                        label={false}
+                      />
+                      <Tooltip
+                        formatter={(value: number) => [`${value}回`, "訪問回数"]}
+                        labelFormatter={(label) => label}
+                        contentStyle={{
+                          backgroundColor: "white",
+                          border: "1px solid #e0e0e0",
+                          borderRadius: "4px",
+                          fontSize: isMobile ? "12px" : "14px",
+                        }}
+                      />
+                      <Bar dataKey="count" fill="#1976d2" radius={[4, 4, 0, 0]} name="" />
+                    </BarChart>
+                  ) : (
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        width: "100%",
+                        height: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        bgcolor: "grey.50",
+                      }}
+                    >
+                      <Typography color="text.secondary">
+                        スポットデータがありません
+                      </Typography>
+                    </Paper>
+                  )}
+                  </ResponsiveContainer>
+                </Box>
+              )}
           </CardContent>
         </Card>
+        )}
 
         {/* 最近の活動履歴 */}
         <Card elevation={2}>
@@ -637,11 +895,18 @@ export default function Home() {
                                 second: "2-digit",
                               })}
                             </Typography>
-                            <Chip
-                              label={`${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}`}
-                              size="small"
-                              variant="outlined"
-                            />
+                            {(() => {
+                              const coordKey = `${location.latitude.toFixed(6)},${location.longitude.toFixed(6)}`;
+                              const placeName = placeNames[coordKey];
+                              return (
+                                <Chip
+                                  label={placeName || `${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}`}
+                                  size="small"
+                                  variant="outlined"
+                                  color={placeName ? "primary" : "default"}
+                                />
+                              );
+                            })()}
                           </Box>
                         }
                         secondary={`ID: ${location.id}`}
@@ -652,13 +917,22 @@ export default function Home() {
                 ))}
               </List>
             ) : (
-              <Box py={4} textAlign="center">
-                <Typography color="text.secondary">位置情報がありません</Typography>
-              </Box>
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 4,
+                  bgcolor: "grey.50",
+                  textAlign: "center",
+                }}
+              >
+                <Typography color="text.secondary">
+                  位置情報がありません
+                </Typography>
+              </Paper>
             )}
           </CardContent>
         </Card>
       </Box>
-    </Box>
+    </LocalizationProvider>
   );
 }

@@ -321,6 +321,89 @@ export default function MapComponent({ locations }: MapComponentProps) {
         }
       }
 
+      // 中間地点のマーカー（開始と終了以外）
+      // 全ての位置情報にマーカーを表示（ただし、開始と終了は除く）
+      for (let i = 1; i < locations.length - 1; i++) {
+        try {
+          if (hasAdvancedMarker) {
+            // AdvancedMarkerElementを使用（mapIdがある場合）
+            const waypointPinElement = new google.maps.marker.PinElement({
+              background: "#4285F4",
+              borderColor: "#FFFFFF",
+              glyphColor: "#FFFFFF",
+              scale: 0.8,
+            });
+
+            const waypointMarker = new google.maps.marker.AdvancedMarkerElement({
+              map: mapInstanceRef.current,
+              position: {
+                lat: locations[i].latitude,
+                lng: locations[i].longitude,
+              },
+              title: `経由地点 ${i}`,
+              content: waypointPinElement.element,
+            });
+
+            const waypointInfoWindow = new google.maps.InfoWindow({
+              content: `
+                <div>
+                  <strong>経由地点 ${i}</strong><br/>
+                  ${new Date(locations[i].timestamp).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}
+                </div>
+              `,
+            });
+
+            waypointMarker.addListener("click", () => {
+              infoWindowsRef.current.forEach((iw) => iw.close());
+              waypointInfoWindow.open({
+                anchor: waypointMarker,
+                map: mapInstanceRef.current,
+              });
+            });
+
+            markersRef.current.push(waypointMarker);
+            infoWindowsRef.current.push(waypointInfoWindow);
+          } else {
+            // 従来のMarkerを使用（mapIdがない場合）
+            const waypointMarker = new google.maps.Marker({
+              position: {
+                lat: locations[i].latitude,
+                lng: locations[i].longitude,
+              },
+              map: mapInstanceRef.current,
+              title: `経由地点 ${i}`,
+              icon: {
+                path: google.maps.SymbolPath.CIRCLE,
+                scale: 6,
+                fillColor: "#4285F4",
+                fillOpacity: 0.8,
+                strokeColor: "#FFFFFF",
+                strokeWeight: 2,
+              },
+            });
+
+            const waypointInfoWindow = new google.maps.InfoWindow({
+              content: `
+                <div>
+                  <strong>経由地点 ${i}</strong><br/>
+                  ${new Date(locations[i].timestamp).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}
+                </div>
+              `,
+            });
+
+            waypointMarker.addListener("click", () => {
+              infoWindowsRef.current.forEach((iw) => iw.close());
+              waypointInfoWindow.open(mapInstanceRef.current, waypointMarker);
+            });
+
+            markersRef.current.push(waypointMarker);
+            infoWindowsRef.current.push(waypointInfoWindow);
+          }
+        } catch (error) {
+          console.error(`Error creating waypoint marker ${i}:`, error);
+        }
+      }
+
       // 終了地点のマーカー
       if (locations[locations.length - 1]) {
         try {

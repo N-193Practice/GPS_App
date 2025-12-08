@@ -166,6 +166,22 @@ export default function HistoryPage() {
               {loading && <CircularProgress size={24} />}
             </Box>
 
+            {/* データがない場合の警告メッセージ */}
+            {!loading && totalCount === 0 && (
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 2,
+                  mb: 3,
+                  bgcolor: "grey.50",
+                }}
+              >
+                <Typography variant="body1" color="text.secondary">
+                  ⚠️ この週には位置情報がありません
+                </Typography>
+              </Paper>
+            )}
+
           {/* 統計カード */}
           <Grid container spacing={2} sx={{ mb: 3 }}>
             <Grid size={{ xs: 6, sm: 4 }}>
@@ -224,7 +240,7 @@ export default function HistoryPage() {
             >
               <CircularProgress />
             </Box>
-          ) : (
+          ) : totalCount === 0 ? null : (
             <>
               <Box height={500} mb={4}>
                 <ResponsiveContainer width="100%" height="100%">
