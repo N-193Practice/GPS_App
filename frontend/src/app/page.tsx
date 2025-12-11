@@ -727,7 +727,7 @@ export default function Home() {
 
         {/* 活動グラフ */}
         {((selectedView === "today" && weeklyData.length > 0) || 
-          (selectedView === "week" && (dailyData.length > 0 || spotData.length > 0))) && (
+          (selectedView === "week" && weeklyTotal > 0 && (dailyData.length > 0 || spotData.length > 0))) && (
           <Card elevation={2} sx={{ mb: 3 }}>
             <CardContent sx={{ p: { xs: 1.5, sm: 2 }, pb: 1 }}>
               <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
