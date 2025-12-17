@@ -1,0 +1,13 @@
+# Render用の設定ファイル（オプション）
+# 注意: データベース接続情報（DATABASE_URL, DATABASE_USERNAME, DATABASE_PASSWORD）は
+# RenderがPostgreSQLデータベースとWebサービスをリンクすると自動的に提供される。
+
+services:
+  - type: web
+    name: gps-app-backend
+    dockerfilePath: backend/Dockerfile
+    # dockerfilePathはリポジトリルートからの相対パスを指定
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+    healthCheckPath: /actuator/health
