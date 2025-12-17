@@ -1,38 +1,65 @@
-# 本番環境用のDockerfile
-# マルチステージビルドを使用して効率的なイメージを作成
+# マルチステージビルドを使用してイメージサイズを削減
+# Java 21を使用
 
-# ビルドステージ
-FROM maven:3.9-eclipse-temurin-21 AS build
+# ステージ1: ビルドステージ
+FROM eclipse-temurin:21-jdk AS build
+
+# Mavenをインストール
+ENV MAVEN_VERSION=3.9.11
+ENV MAVEN_HOME=/usr/share/maven
+ENV PATH=$MAVEN_HOME/bin:$PATH
+
+RUN apt-get update && \
+    apt-get install -y wget && \
+    wget https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz && \
+    tar -xzf apache-maven-${MAVEN_VERSION}-bin.tar.gz -C /usr/share && \
+    mv /usr/share/apache-maven-${MAVEN_VERSION} $MAVEN_HOME && \
+    rm apache-maven-${MAVEN_VERSION}-bin.tar.gz && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
-# pom.xmlを先にコピーして依存関係をキャッシュ
-COPY pom.xml .
+# pom.xmlをコピー（dockerContextがリポジトリルートなので、backend/プレフィックスが必要）
+COPY backend/pom.xml .
+
+# 依存関係をダウンロード（キャッシュを活用）
 RUN mvn dependency:go-offline -B
 
 # ソースコードをコピー
-COPY src ./src
+COPY backend/src ./src
 
-# Mavenでビルド（テストはスキップ）
-RUN mvn clean package -DskipTests
+# アプリケーションをビルド
+RUN mvn clean package -DskipTests -B
 
-# 実行ステージ
-FROM eclipse-temurin:21-jre-alpine
+# ステージ2: ランタイムステージ
+# AlpineではなくDebianベースのイメージを使用（glibcが必要なライブラリのため）
+FROM eclipse-temurin:21-jre
+
 WORKDIR /app
 
-# ヘルスチェック用にwgetをインストール
-RUN apk add --no-cache wget
+# ビルド済みJARファイルをコピー
+COPY --from=build /app/target/*.jar app.jar
 
-# ビルドしたJARファイルをコピー
-COPY --from=build /app/target/backend-0.0.1-SNAPSHOT.jar app.jar
-
-# ポートを公開（Renderは環境変数PORTを使用）
+# ポートを公開
 EXPOSE 8080
+
+# ヘルスチェック用のwgetをインストール
+RUN apt-get update && \
+    apt-get install -y wget && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 # ヘルスチェック
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:8080/actuator/health || exit 1
 
-# 本番環境用プロファイルでアプリケーションを起動
+# アプリケーションを起動
+# JVMメモリ設定を最適化（Renderの無料プランは512MB RAM）
+# -Xmx: 最大ヒープサイズ（システムメモリの約70%）
+# -Xms: 初期ヒープサイズ
+# -XX:+UseG1GC: G1ガベージコレクタを使用（メモリ効率）
+# -XX:MaxGCPauseMillis: GCの最大一時停止時間
 # Renderは環境変数PORTを提供するため、それを使用
 # SPRING_PROFILES_ACTIVE環境変数でprodプロファイルを指定
-ENTRYPOINT ["sh", "-c", "java -jar -Dserver.port=${PORT:-8080} -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-prod} app.jar"]
+ENTRYPOINT ["sh", "-c", "java -Xmx384m -Xms128m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Dserver.port=${PORT:-8080} -Dspring.profiles.active=${SPRING_PROFILES_ACTIVE:-prod} -jar app.jar"]
