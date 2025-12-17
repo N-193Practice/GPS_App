@@ -7,6 +7,8 @@ services:
     name: gps-app-backend
     dockerfilePath: backend/Dockerfile
     # dockerfilePathはリポジトリルートからの相対パスを指定
+    # dockerContextはリポジトリルート（デフォルト）
+    # Dockerfile内でbackend/プレフィックスを使用
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: prod
